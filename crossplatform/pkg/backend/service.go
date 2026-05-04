@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -325,6 +326,7 @@ func contentTypeFor(kind string) string {
 }
 
 func LocateFFmpeg() string {
+	ensureWindowsFFmpegSidecar()
 	name := "ffmpeg"
 	if runtime.GOOS == "windows" {
 		name = "ffmpeg.exe"
@@ -355,6 +357,67 @@ func LocateFFmpeg() string {
 		}
 	}
 	return ""
+}
+
+func ensureWindowsFFmpegSidecar() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	exeDir := filepath.Dir(exe)
+	_ = ensureFFmpegSidecar(exeDir, "ffmpeg.exe", []string{
+		filepath.Join(exeDir, "resources", "ffmpeg.exe"),
+		filepath.Join(exeDir, "bin", "ffmpeg.exe"),
+		filepath.Join(exeDir, "resources", "ffmpeg"),
+		filepath.Join(exeDir, "bin", "ffmpeg"),
+	})
+}
+
+func ensureFFmpegSidecar(exeDir, name string, candidates []string) error {
+	dst := filepath.Join(exeDir, name)
+	if _, err := os.Stat(dst); err == nil {
+		return nil
+	}
+	for _, src := range candidates {
+		if info, err := os.Stat(src); err == nil && !info.IsDir() {
+			return copyFileAtomic(dst, src)
+		}
+	}
+	return os.ErrNotExist
+}
+
+func copyFileAtomic(dst, src string) error {
+	r, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	dir := filepath.Dir(dst)
+	tmp, err := os.CreateTemp(dir, filepath.Base(dst)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	_, copyErr := io.Copy(tmp, r)
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		_ = os.Remove(tmpPath)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return closeErr
+	}
+	_ = os.Chmod(tmpPath, 0o755)
+	if err := os.Rename(tmpPath, dst); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 func (s *Service) FFmpegCommand(ctx context.Context, session StreamSession) (*exec.Cmd, error) {

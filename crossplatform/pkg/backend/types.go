@@ -4,7 +4,7 @@ import "time"
 
 const (
 	AppName    = "BiliCastHelper"
-	Version    = "0.4.0-crossplatform"
+	Version    = "0.4.4"
 	APIVersion = 1
 )
 
